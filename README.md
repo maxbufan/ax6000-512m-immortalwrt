@@ -16,7 +16,7 @@
 - **零私密信息**：本仓库不包含任何密码、Token、MAC、域名或个人备份。
 
 ## 内置插件与工具
-- **核心与闪存**：`ubihealthd`、`uboot-envtools`、`dnsmasq-full`、`firewall4`、`kmod-nft-fullcone`、`kmod-nft-tproxy`、`kmod-tcp-bbr`、`kmod-sched-fq`、`kmod-tun`、`kmod-crypto-hw-safexcel`、`autocore`、`default-settings-chn`
+- **核心与闪存**：`ubi-utils`（含 `ubihealthd`）、`uboot-envtools`、`dnsmasq-full`、`firewall4`、`kmod-nft-fullcone`、`kmod-nft-tproxy`、`kmod-tcp-bbr`、`kmod-sched`（含 `sch_fq`）、`kmod-tun`、`kmod-crypto-hw-safexcel`、`autocore`、`default-settings-chn`
 - **群晖 NAS 扩展盘客户端（仅客户端，不含服务端）**：
   - iSCSI 5 件套：`open-iscsi`（自动带入 `kmod-iscsi-initiator`）、`kmod-fs-ext4`、`block-mount`、`e2fsprogs`、`lsblk`
   - NFS 4 件套：`kmod-fs-nfs`、`kmod-fs-nfs-v3`、`kmod-fs-nfs-v4`、`nfs-utils`
