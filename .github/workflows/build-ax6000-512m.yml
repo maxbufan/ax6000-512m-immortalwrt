@@ -22,6 +22,11 @@ jobs:
     runs-on: ubuntu-22.04
 
     steps:
+      - name: Inspect runner hardware
+        run: |
+          lscpu | grep -E 'Model name|Architecture|CPU\(s\):|Thread|Core' || lscpu
+          free -h
+
       - name: Maximize build space
         uses: easimon/maximize-build-space@master
         with:
