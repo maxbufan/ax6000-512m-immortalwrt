@@ -1,0 +1,114 @@
+name: Build OAF v7.0.3 APKs (SDK)
+
+on:
+  workflow_dispatch:
+    inputs:
+      immortalwrt_ref:
+        description: 'ImmortalWrt release version (default: 25.12.3)'
+        required: false
+        default: '25.12.3'
+        type: string
+      kernel_vermagic:
+        description: 'Target firmware kernel vermagic hash (default: Run #4 ff06105cf95bca969eada0498bb26e7e)'
+        required: false
+        default: 'ff06105cf95bca969eada0498bb26e7e'
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-oaf:
+    runs-on: ubuntu-22.04
+
+    steps:
+      - name: Install host prerequisites
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          sudo -E apt-get -qq update
+          sudo -E apt-get -qq install -y zstd curl git build-essential libncurses5-dev gawk gettext unzip file python3 rsync
+
+      - name: Download and unpack ImmortalWrt SDK
+        env:
+          VER: ${{ inputs.immortalwrt_ref || '25.12.3' }}
+        run: |
+          BASE_URL="https://downloads.immortalwrt.org/releases/${VER}/targets/mediatek/filogic"
+          SDK_TAR="immortalwrt-sdk-${VER}-mediatek-filogic_gcc-14.3.0_musl.Linux-x86_64.tar.zst"
+          echo "Downloading ${BASE_URL}/${SDK_TAR}"
+          curl -fSL "${BASE_URL}/${SDK_TAR}" -o /tmp/sdk.tar.zst
+          mkdir -p /tmp/sdk-work
+          tar --zstd -xf /tmp/sdk.tar.zst -C /tmp/sdk-work
+          rm -f /tmp/sdk.tar.zst
+          SDK_DIR="$(find /tmp/sdk-work -maxdepth 1 -mindepth 1 -type d -name 'immortalwrt-sdk-*' | head -n1)"
+          echo "SDK_DIR=${SDK_DIR}" >> "$GITHUB_ENV"
+          echo "Unpacked SDK at ${SDK_DIR}"
+
+      - name: Update feeds and prepare OpenAppFilter packages
+        env:
+          VERMAGIC: ${{ inputs.kernel_vermagic || 'ff06105cf95bca969eada0498bb26e7e' }}
+        run: |
+          cd "$SDK_DIR"
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+
+          rm -rf /tmp/oaf-src package/oaf package/open-app-filter package/luci-app-oaf
+          git clone --depth=1 https://github.com/destan19/OpenAppFilter.git /tmp/oaf-src
+          mv /tmp/oaf-src/oaf package/oaf
+          mv /tmp/oaf-src/open-app-filter package/open-app-filter
+          mv /tmp/oaf-src/luci-app-oaf package/luci-app-oaf
+          rm -rf /tmp/oaf-src tmp
+
+          if [ -n "$VERMAGIC" ]; then
+            find build_dir -name '.vermagic' -print -exec sh -c 'printf "%s\n" "$1" > "$2"' _ "$VERMAGIC" {} \;
+            if [ -f .config ]; then
+              sed -i "s/^CONFIG_LINUX_VERMAGIC=.*/CONFIG_LINUX_VERMAGIC=\"${VERMAGIC}\"/" .config || true
+            fi
+          fi
+
+          cat >> .config <<'EOF'
+          CONFIG_PACKAGE_kmod-oaf=m
+          CONFIG_PACKAGE_appfilter=m
+          CONFIG_PACKAGE_luci-app-oaf=m
+          EOF
+          make defconfig
+
+      - name: Compile OAF APKs (kmod-oaf, appfilter, luci-app-oaf)
+        env:
+          VERMAGIC: ${{ inputs.kernel_vermagic || 'ff06105cf95bca969eada0498bb26e7e' }}
+        run: |
+          cd "$SDK_DIR"
+          if [ -n "$VERMAGIC" ]; then
+            find build_dir -name '.vermagic' -print -exec sh -c 'printf "%s\n" "$1" > "$2"' _ "$VERMAGIC" {} \;
+          fi
+          make package/oaf/compile EXTRA_CFLAGS="-Wno-error=misleading-indentation" LINUX_VERMAGIC="$VERMAGIC" -j"$(nproc)" V=s
+          make package/open-app-filter/compile -j"$(nproc)" V=s
+          make package/luci-app-oaf/compile -j"$(nproc)" V=s
+
+      - name: Stage and assert OAF APKs
+        env:
+          VER: ${{ inputs.immortalwrt_ref || '25.12.3' }}
+        run: |
+          mkdir -p /tmp/oaf-release
+          find "$SDK_DIR/bin" -type f \( -name '*oaf*.apk' -o -name '*appfilter*.apk' \) -exec cp -v {} /tmp/oaf-release/ \;
+          ls -lh /tmp/oaf-release
+          for pat in 'kmod-oaf-*.apk' 'appfilter-*.apk' 'luci-app-oaf-*.apk'; do
+            if ! compgen -G "/tmp/oaf-release/${pat}" > /dev/null; then
+              echo "ERROR: missing expected APK matching ${pat}" >&2
+              exit 1
+            fi
+          done
+          cd /tmp/oaf-release
+          sha256sum *.apk > /tmp/SHA256SUMS.txt && mv /tmp/SHA256SUMS.txt SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          echo "RELEASE_TAG=oaf-v7.0.3-ax6000-${VER}-${GITHUB_RUN_NUMBER}" >> "$GITHUB_ENV"
+
+      - name: Publish OAF GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: OAF v7.0.3 APKs for AX6000 512M (${{ inputs.immortalwrt_ref || '25.12.3' }} #${{ github.run_number }})
+          body: |
+            Compiled with official ImmortalWrt ${{ inputs.immortalwrt_ref || '25.12.3' }} `mediatek/filogic` SDK.
+            Kernel vermagic aligned to `${{ inputs.kernel_vermagic || 'ff06105cf95bca969eada0498bb26e7e' }}` (Run #4 firmware).
+          files: /tmp/oaf-release/*
