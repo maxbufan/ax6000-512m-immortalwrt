@@ -50,6 +50,7 @@ jobs:
         run: |
           cd "$SDK_DIR"
           ./scripts/feeds update -a
+          rm -rf feeds/packages/net/open-app-filter feeds/luci/applications/luci-app-oaf
           ./scripts/feeds install -a
 
           rm -rf /tmp/oaf-src package/oaf package/open-app-filter package/luci-app-oaf
@@ -82,25 +83,49 @@ jobs:
             find build_dir -name '.vermagic' -print -exec sh -c 'printf "%s\n" "$1" > "$2"' _ "$VERMAGIC" {} \;
           fi
           make package/oaf/compile EXTRA_CFLAGS="-Wno-error=misleading-indentation" LINUX_VERMAGIC="$VERMAGIC" -j"$(nproc)" V=s
-          make package/open-app-filter/compile -j"$(nproc)" V=s
-          make package/luci-app-oaf/compile -j"$(nproc)" V=s
+          make package/open-app-filter/compile LINUX_VERMAGIC="$VERMAGIC" -j"$(nproc)" V=s
+          make package/luci-app-oaf/compile LINUX_VERMAGIC="$VERMAGIC" -j"$(nproc)" V=s
 
       - name: Stage and assert OAF APKs
         env:
           VER: ${{ inputs.immortalwrt_ref || '25.12.3' }}
+          VERMAGIC: ${{ inputs.kernel_vermagic || 'ff06105cf95bca969eada0498bb26e7e' }}
         run: |
-          mkdir -p /tmp/oaf-release
+          rm -rf /tmp/oaf-release /tmp/oaf-out
+          mkdir -p /tmp/oaf-release /tmp/oaf-out
           find "$SDK_DIR/bin" -type f \( -name '*oaf*.apk' -o -name '*appfilter*.apk' \) -exec cp -v {} /tmp/oaf-release/ \;
           ls -lh /tmp/oaf-release
-          for pat in 'kmod-oaf-*.apk' 'appfilter-*.apk' 'luci-app-oaf-*.apk'; do
+
+          if compgen -G "/tmp/oaf-release/*2026.04.20*" > /dev/null; then
+            echo "ERROR: shadowed old 2026.04.20 open-app-filter package leaked into release!" >&2
+            exit 1
+          fi
+          for pat in 'kmod-oaf-6.12.122-*.apk' 'appfilter-7.0.3-*.apk' 'luci-app-oaf-7.0-*.apk'; do
             if ! compgen -G "/tmp/oaf-release/${pat}" > /dev/null; then
               echo "ERROR: missing expected APK matching ${pat}" >&2
               exit 1
             fi
           done
+
+          KMOD_APK="$(find /tmp/oaf-release -maxdepth 1 -name 'kmod-oaf-6.12.122-*.apk' | head -n1)"
+          "$SDK_DIR/staging_dir/host/bin/apk" adbdump "$KMOD_APK" | tee /tmp/kmod-oaf-meta.txt
+          if ! grep -q "kernel=6.12.122~${VERMAGIC}-r1" /tmp/kmod-oaf-meta.txt; then
+            echo "ERROR: kmod-oaf kernel vermagic does NOT match ${VERMAGIC}!" >&2
+            exit 1
+          fi
+          if grep -q "d88507536075219dce107976e254a637" /tmp/kmod-oaf-meta.txt; then
+            echo "ERROR: kmod-oaf still carries official d8850753 vermagic!" >&2
+            exit 1
+          fi
+          echo "[PASS] kmod-oaf binary adbdump confirms kernel=6.12.122~${VERMAGIC}-r1"
+
           cd /tmp/oaf-release
           sha256sum *.apk > /tmp/SHA256SUMS.txt && mv /tmp/SHA256SUMS.txt SHA256SUMS.txt
           cat SHA256SUMS.txt
+          tar -C /tmp/oaf-release -czf "/tmp/oaf-out/oaf-v7.0.3-ax6000-${VER}.tar.gz" .
+          cd /tmp/oaf-out
+          sha256sum "oaf-v7.0.3-ax6000-${VER}.tar.gz" > SHA256SUMS.txt
+          ls -lh /tmp/oaf-out
           echo "RELEASE_TAG=oaf-v7.0.3-ax6000-${VER}-${GITHUB_RUN_NUMBER}" >> "$GITHUB_ENV"
 
       - name: Publish OAF GitHub Release
@@ -110,5 +135,5 @@ jobs:
           name: OAF v7.0.3 APKs for AX6000 512M (${{ inputs.immortalwrt_ref || '25.12.3' }} #${{ github.run_number }})
           body: |
             Compiled with official ImmortalWrt ${{ inputs.immortalwrt_ref || '25.12.3' }} `mediatek/filogic` SDK.
-            Kernel vermagic aligned to `${{ inputs.kernel_vermagic || 'ff06105cf95bca969eada0498bb26e7e' }}` (Run #4 firmware).
-          files: /tmp/oaf-release/*
+            Shadowed upstream `feeds/packages/net/open-app-filter` removed; `kmod-oaf` verified via `apk adbdump` against kernel vermagic `${{ inputs.kernel_vermagic || 'ff06105cf95bca969eada0498bb26e7e' }}` (Run #4 firmware).
+          files: /tmp/oaf-out/*
