@@ -5,7 +5,7 @@
 > **警告：仅限已硬改 512MB SPI-NAND 闪存且使用 H 大 U-Boot（NMBM + `512rom-490m` 分区）的红米 AX6000 刷入！原厂 128MB 闪存或官方 `ubootmod` 布局严禁刷入！**
 
 ## 核心特性
-- **源码基线**：官方 `immortalwrt/immortalwrt` 标签 `v25.12.3`（Linux `6.12` + 开源 `mt76` / `mt7915e` + WED 硬件卸载，架构上彻底免疫 `mt_wifi` `SAEnguine` 漏洞）。
+- **源码基线**：官方 `immortalwrt/immortalwrt` 标签 `v25.12.3`（Linux `6.12` + 开源 `mt76` / `mt7915e`，默认 `wed_enable=N` 保障 2GB 内存与 OpenClash 稳定性，保留 `mt7986-wo-firmware` 可随时在 `/etc/modules.d/mt7915e` 一行改回 `Y`；架构上彻底免疫 `mt_wifi` `SAEnguine` 漏洞）。
 - **保持官方 ABI**：不修改任何 `CONFIG_KERNEL_*` 选项，刷后可直接通过官方 `v25.12.3` `apk` 源安装软件。
 - **分区对齐**：
   - `compatible = "xiaomi,redmi-router-ax6000"`

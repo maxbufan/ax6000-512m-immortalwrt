@@ -142,13 +142,22 @@ EOF
 chmod 755 "$OPENWRT_DIR/files/etc/uci-defaults/99-ax6000-512m-defaults"
 echo "[OK] Installed files/etc/uci-defaults/99-ax6000-512m-defaults"
 
-# 8. Ensure mt7915e enables WED if not already enabled in upstream mt76 Makefile
-if [ -f "$MT76_MK" ] && grep -q 'wed_enable=Y' "$MT76_MK"; then
-	echo "[OK] Upstream mt76 Makefile already sets wed_enable=Y"
+# 8. Default mt7915e wed_enable=N for 2GB RAM + OpenClash stability (mt7986-wo-firmware stays installed so users can toggle to Y anytime)
+if [ -f "$MT76_MK" ]; then
+	if grep -q 'MODPARAMS\.mt7915e:=wed_enable=Y' "$MT76_MK"; then
+		sed -i 's/MODPARAMS\.mt7915e:=wed_enable=Y/MODPARAMS.mt7915e:=wed_enable=N/' "$MT76_MK"
+	fi
+	if ! grep -q 'MODPARAMS\.mt7915e:=wed_enable=N' "$MT76_MK"; then
+		mkdir -p "$OPENWRT_DIR/files/etc/modules.d"
+		echo "mt7915e wed_enable=N" > "$OPENWRT_DIR/files/etc/modules.d/mt7915e"
+		echo "[OK] Added files/etc/modules.d/mt7915e with wed_enable=N"
+	else
+		echo "[OK] Patched mt76 Makefile to default MODPARAMS.mt7915e:=wed_enable=N"
+	fi
 else
 	mkdir -p "$OPENWRT_DIR/files/etc/modules.d"
-	echo "mt7915e wed_enable=Y" > "$OPENWRT_DIR/files/etc/modules.d/mt7915e"
-	echo "[OK] Added files/etc/modules.d/mt7915e with wed_enable=Y"
+	echo "mt7915e wed_enable=N" > "$OPENWRT_DIR/files/etc/modules.d/mt7915e"
+	echo "[OK] Added files/etc/modules.d/mt7915e with wed_enable=N"
 fi
 
 echo "=== All patches applied and verified ==="
