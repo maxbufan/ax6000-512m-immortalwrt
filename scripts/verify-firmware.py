@@ -214,14 +214,23 @@ def main() -> int:
     with tempfile.NamedTemporaryFile(suffix=".sqfs", delete=False) as tmp:
         tmp.write(rdata)
         sqfs_path = tmp.name
+    target_files = [
+        "etc/board.d/01_leds",
+        "etc/board.d/02_network",
+        "lib/apk/db/installed",
+        "etc/openwrt_release",
+        "etc/uci-defaults/99-ax6000-512m-defaults",
+    ]
     try:
         res = subprocess.run(
-            ["unsquashfs", "-no-progress", "-d", extract_dir, sqfs_path],
+            ["unsquashfs", "-no-progress", "-no-xattrs", "-d", extract_dir, sqfs_path, *target_files],
             capture_output=True,
             text=True,
         )
         if res.returncode != 0:
-            raise SystemExit(f"ERROR: unsquashfs failed ({res.returncode}): {res.stderr}")
+            raise SystemExit(
+                f"ERROR: unsquashfs failed ({res.returncode}): stdout={res.stdout} stderr={res.stderr}"
+            )
     finally:
         if os.path.exists(sqfs_path):
             os.unlink(sqfs_path)
@@ -235,6 +244,13 @@ def main() -> int:
     net_cnt = net_txt.count("xiaomi,redmi-router-ax6000|\\")
     if net_cnt != 2:
         raise SystemExit(f"ERROR: etc/board.d/02_network expected 2 occurrences, got {net_cnt}")
+
+    uci_def_path = os.path.join(extract_dir, "etc/uci-defaults/99-ax6000-512m-defaults")
+    if not os.path.isfile(uci_def_path):
+        raise SystemExit("ERROR: etc/uci-defaults/99-ax6000-512m-defaults missing in SquashFS")
+    uci_def_txt = open(uci_def_path, "r", encoding="utf-8", errors="replace").read()
+    if "Redmi_AX6000" not in uci_def_txt or "flow_offloading='0'" not in uci_def_txt:
+        raise SystemExit("ERROR: 99-ax6000-512m-defaults missing expected defaults")
 
     apk_db_path = os.path.join(extract_dir, "lib/apk/db/installed")
     if not os.path.isfile(apk_db_path):
