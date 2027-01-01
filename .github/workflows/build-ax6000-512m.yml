@@ -50,7 +50,7 @@ jobs:
         run: |
           sudo -E apt-get -qq update
           sudo bash -c 'bash <(curl -fsSL https://build-scripts.immortalwrt.org/init_build_environment.sh)'
-          sudo -E apt-get -qq install -y squashfs-tools
+          sudo -E apt-get -qq install -y squashfs-tools zstd
           sudo -E apt-get -qq autoremove --purge
           sudo -E apt-get -qq clean
           sudo timedatectl set-timezone "Asia/Shanghai"
@@ -74,10 +74,58 @@ jobs:
           ./scripts/feeds update -a
           ./scripts/feeds install -a
 
+      - name: Install prebuilt LLVM BPF toolchain
+        env:
+          REF: ${{ inputs.immortalwrt_ref || 'v25.12.3' }}
+        working-directory: /builder/openwrt
+        run: |
+          VER="${REF#v}"
+          BASE_URL="https://downloads.immortalwrt.org/releases/${VER}/targets/mediatek/filogic"
+          TARBALL="$(curl -fsSL "${BASE_URL}/" | grep -oE 'llvm-bpf-[0-9.]+-?\.Linux-x86_64\.tar\.zst' | head -n1 || true)"
+          if [ -z "$TARBALL" ]; then
+            TARBALL="$(curl -fsSL "${BASE_URL}/" | grep -oE 'llvm-bpf-[^"'"'"'<> ]+\.Linux-x86_64\.tar\.zst' | head -n1 || true)"
+          fi
+          TARBALL="${TARBALL:-llvm-bpf-21.1.6.Linux-x86_64.tar.zst}"
+          echo "Downloading prebuilt LLVM BPF: ${BASE_URL}/${TARBALL}"
+          USE_HOST_LLVM=0
+          if curl -fsSL "${BASE_URL}/${TARBALL}" -o /tmp/llvm-bpf.tar.zst; then
+            rm -rf llvm-bpf llvm-bpf-*
+            tar --zstd -xf /tmp/llvm-bpf.tar.zst -C /builder/openwrt
+            rm -f /tmp/llvm-bpf.tar.zst
+            if [ ! -f llvm-bpf/.llvm-version ]; then
+              EXTRACTED_DIR="$(find /builder/openwrt -maxdepth 1 -mindepth 1 -type d -name 'llvm-bpf-*' | head -n1 || true)"
+              if [ -n "$EXTRACTED_DIR" ]; then
+                ln -sfn "$(basename "$EXTRACTED_DIR")" llvm-bpf
+              fi
+            fi
+            if [ -f llvm-bpf/.llvm-version ] && ./llvm-bpf/bin/clang --version; then
+              echo "Prebuilt LLVM BPF verified: $(cat llvm-bpf/.llvm-version)"
+            else
+              echo "WARN: Prebuilt LLVM BPF binary incompatible with runner glibc; falling back to host clang/llvm"
+              rm -rf llvm-bpf llvm-bpf-*
+              USE_HOST_LLVM=1
+            fi
+          else
+            echo "WARN: Failed to download prebuilt LLVM BPF; falling back to host clang/llvm"
+            USE_HOST_LLVM=1
+          fi
+          if [ "$USE_HOST_LLVM" -eq 1 ]; then
+            sudo -E apt-get -qq update
+            sudo -E apt-get -qq install -y clang llvm lld
+            clang --version
+          fi
+          echo "USE_HOST_LLVM=${USE_HOST_LLVM}" >> "$GITHUB_ENV"
+
       - name: Configure and assert required packages
         working-directory: /builder/openwrt
         run: |
           cp "$GITHUB_WORKSPACE/configs/ax6000-512m.config" .config
+          if [ "${USE_HOST_LLVM:-0}" = "1" ]; then
+            {
+              echo "CONFIG_DEVEL=y"
+              echo "CONFIG_BPF_TOOLCHAIN_HOST=y"
+            } >> .config
+          fi
           make defconfig
 
           REQUIRED=(
@@ -136,6 +184,19 @@ jobs:
             exit 1
           fi
           echo "All ${#REQUIRED[@]} required config symbols verified present!"
+          FORBIDDEN=(
+            "CONFIG_USE_LLVM_BUILD=y"
+            "CONFIG_RUBY_ENABLE_YJIT=y"
+            "CONFIG_PACKAGE_nfs-kernel-server=y"
+            "CONFIG_PACKAGE_kmod-fs-nfsd=y"
+          )
+          for sym in "${FORBIDDEN[@]}"; do
+            if grep -qx "$sym" .config; then
+              echo "FORBIDDEN SYMBOL PRESENT AFTER DEFCONFIG: $sym" >&2
+              exit 1
+            fi
+          done
+          grep -E 'CONFIG_(USE_LLVM_|BPF_TOOLCHAIN|HAS_PREBUILT_LLVM|RUBY_ENABLE_YJIT)' .config || true
           ./scripts/diffconfig.sh > /builder/release/ax6000-512m.config
 
       - name: Download package sources
